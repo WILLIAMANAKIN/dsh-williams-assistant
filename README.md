@@ -20,7 +20,11 @@ The bundle registers media tools:
 
 - `gemini_generate_image` — text-to-image with a Google Gemini image model (model auto-selected, or pass `model`).
 - `gemini_generate_video` — legacy Google Gemini Veo path; only usable if your key actually exposes Veo models (the Gemini Developer API currently does not list them).
-- `fal_generate_video` — fal.ai queue API, default `fal-ai/veo3.1/fast` (Veo 3.1 Fast text-to-video). Returns a pending operation string for long jobs and saves the MP4 in the session workspace.
+- `fal_generate_video` — fal.ai queue API, default `fal-ai/veo3.1/fast` (Veo 3.1 Fast text-to-video).
+- `fal_image_to_video` — animate a still image with `fal-ai/veo3.1/fast/image-to-video`; uploads a workspace image to fal's CDN first.
+- `fal_face_swap_video` — replace a person in a video with reference photos via `fal-ai/recast-pro` (5–45 s source, 1–10 photos, $0.12/s at 480p / $0.24/s at 720p / $0.48/s at 1080p, subject to discount) or `fal-ai/wan/v2.2-14b/animate/replace` (one photo, per-frame billing). Requires `consent: true` after the user confirms the subject's permission and a lawful, non-deceptive purpose.
+
+All fal video tools return a pending operation string for long jobs, poll the queue, and save the MP4 in the session workspace.
 
 Keys: save the Gemini key to `$DSH_HOME/gemini-api-key` (or set `GEMINI_API_KEY`) and the fal.ai key to `$DSH_HOME/fal-api-key` (or set `FAL_KEY`). Create them at <https://aistudio.google.com/apikey> and <https://fal.ai/dashboard/keys>. Without a key the tools return a clear configuration error. Generation is billed by the provider; fal Veo 3.1 Fast is $0.10/second without audio or $0.15/second with audio for 720p/1080p, with 4, 6 or 8 second durations.
 
