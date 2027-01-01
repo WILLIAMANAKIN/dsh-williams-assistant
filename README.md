@@ -16,15 +16,16 @@ A DeepSeek Harness agent preset for legal and document work focused on West Afri
 
 ## Image and video generation
 
-The bundle also registers two Google Gemini tools:
+The bundle registers media tools:
 
-- `gemini_generate_image` — text-to-image with Imagen or a Gemini image model.
-- `gemini_generate_video` — text-to-video with Veo; long jobs return a pending operation name to resume.
+- `gemini_generate_image` — text-to-image with a Google Gemini image model (model auto-selected, or pass `model`).
+- `gemini_generate_video` — legacy Google Gemini Veo path; only usable if your key actually exposes Veo models (the Gemini Developer API currently does not list them).
+- `fal_generate_video` — fal.ai queue API, default `fal-ai/veo3.1/fast` (Veo 3.1 Fast text-to-video). Returns a pending operation string for long jobs and saves the MP4 in the session workspace.
 
-Both need a Gemini API key. Get one at <https://aistudio.google.com/apikey> and save it as a single line in `$DSH_HOME/gemini-api-key`, or set `GEMINI_API_KEY` in the Host environment. Without a key the tools return a clear configuration error. Generation is billed by Google.
+Keys: save the Gemini key to `$DSH_HOME/gemini-api-key` (or set `GEMINI_API_KEY`) and the fal.ai key to `$DSH_HOME/fal-api-key` (or set `FAL_KEY`). Create them at <https://aistudio.google.com/apikey> and <https://fal.ai/dashboard/keys>. Without a key the tools return a clear configuration error. Generation is billed by the provider; fal Veo 3.1 Fast is $0.10/second without audio or $0.15/second with audio for 720p/1080p, with 4, 6 or 8 second durations.
 
 ## Limitations
 
 - West African legal output is decision support, not a substitute for a licensed lawyer.
 - This device has no OCR, so image-only PDFs are reported rather than silently guessed.
-- The Gemini key is never stored in this repository.
+- Keys are never stored in this repository.
