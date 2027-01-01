@@ -40,6 +40,31 @@ async function readApiKey() {
   );
 }
 
+async function readFalKey() {
+  for (const variable of ["FAL_KEY", "FAL_API_KEY"]) {
+    const value = String(process.env[variable] || "").trim();
+    if (value) return value;
+  }
+  const home = String(process.env.DSH_HOME || process.env.DSHM_HOME || "").trim();
+  const candidates = [];
+  if (home) candidates.push(join(home, "fal-api-key"));
+  const explicit = String(process.env.FAL_API_KEY_FILE || "").trim();
+  if (explicit) candidates.push(explicit);
+  for (const file of candidates) {
+    try {
+      const text = (await readFile(file, "utf8")).trim();
+      if (text) return text.split(/\r?\n/)[0].trim();
+    } catch {
+      // not present; try the next candidate
+    }
+  }
+  const where = home ? join(home, "fal-api-key") : "$DSH_HOME/fal-api-key";
+  throw new Error(
+    "No fal.ai API key configured. Save the key (one line) to " + where +
+    ", or set FAL_KEY in the Host environment. Create a key at https://fal.ai/dashboard/keys.",
+  );
+}
+
 async function requestWithTimeout(url, init, timeoutMs, parentSignal) {
   const controller = new AbortController();
   const abortFromParent = () => controller.abort(parentSignal?.reason);
@@ -90,10 +115,15 @@ function supports(model, method) {
 }
 
 function preferNewest(list) {
-  return [...list].sort((a, b) => {
-    const rank = (m) => (/preview|experimental/i.test(m.name) ? 1 : 0);
-    return rank(a) - rank(b) || String(b.name).localeCompare(String(a.name));
-  });
+  const rank = (m) => {
+    const modelName = String(m.name || "");
+    let score = 0;
+    if (/preview|experimental/i.test(modelName)) score += 4;
+    if (/lite/i.test(modelName)) score += 2;
+    if (!/pro/i.test(modelName) && /flash/i.test(modelName)) score += 1;
+    return score;
+  };
+  return [...list].sort((a, b) => rank(a) - rank(b) || String(b.name).localeCompare(String(a.name)));
 }
 
 async function listModels(key, signal) {
@@ -365,6 +395,112 @@ async function finishVideo(response, dir, model, operation) {
   };
 }
 
+const FAL_QUEUE = "https://queue.fal.run";
+
+async function falGenerateVideo(ctx, args, exec) {
+  const key = await readFalKey();
+  const dir = await workspaceDir(ctx, exec);
+  let state = null;
+  if (typeof args.operation === "string" && args.operation.trim()) {
+    try {
+      state = JSON.parse(args.operation);
+      if (!state || typeof state.statusUrl !== "string" || typeof state.responseUrl !== "string" || typeof state.model !== "string") {
+        throw new Error("missing fields");
+      }
+    } catch {
+      throw new Error("operation must be the JSON string returned by an earlier pending fal.ai call");
+    }
+  }
+  const model = state ? state.model
+    : (typeof args.model === "string" && args.model.trim() ? args.model.trim() : "fal-ai/veo3.1/fast");
+
+  if (!state) {
+    const prompt = String(args.prompt || "").trim();
+    if (!prompt) throw new Error("prompt is required when starting a video generation");
+    const input = { prompt };
+    if (typeof args.aspectRatio === "string" && args.aspectRatio.trim()) input.aspect_ratio = args.aspectRatio.trim();
+    if (args.durationSeconds !== undefined && args.durationSeconds !== null) {
+      if (model === "fal-ai/veo3.1/fast") {
+        const allowed = [4, 6, 8];
+        if (!allowed.includes(Number(args.durationSeconds))) {
+          throw new Error("The Veo 3.1 Fast model accepts durationSeconds 4, 6 or 8");
+        }
+      }
+      input.duration = String(clampInt(args.durationSeconds, 8, 1, 30)) + "s";
+    }
+    if (typeof args.resolution === "string" && args.resolution.trim()) input.resolution = args.resolution.trim();
+    input.generate_audio = args.generateAudio === true;
+    const started = await requestJson(
+      FAL_QUEUE + "/" + model,
+      {
+        method: "POST",
+        headers: { Authorization: "Key " + key, "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      },
+      120000,
+      exec?.signal,
+    );
+    const requestId = started.request_id || started.requestId || "";
+    const statusUrl = typeof started.status_url === "string" && started.status_url
+      ? started.status_url
+      : (requestId ? FAL_QUEUE + "/" + model + "/requests/" + encodeURIComponent(requestId) + "/status" : "");
+    const responseUrl = typeof started.response_url === "string" && started.response_url
+      ? started.response_url
+      : (requestId ? FAL_QUEUE + "/" + model + "/requests/" + encodeURIComponent(requestId) : "");
+    if (!statusUrl || !responseUrl) {
+      throw new Error("fal.ai returned no request id: " + JSON.stringify(started).slice(0, 300));
+    }
+    state = { model, requestId, statusUrl, responseUrl };
+  }
+
+  const waitSeconds = clampInt(args.waitSeconds, 150, 5, 480);
+  const deadline = Date.now() + waitSeconds * 1000;
+  for (;;) {
+    const statusData = await requestJson(
+      state.statusUrl,
+      { headers: { Authorization: "Key " + key } },
+      60000,
+      exec?.signal,
+    );
+    const status = String(statusData.status || "").toUpperCase();
+    if (status === "COMPLETED") {
+      const output = await requestJson(
+        state.responseUrl,
+        { headers: { Authorization: "Key " + key } },
+        120000,
+        exec?.signal,
+      );
+      const uri = findVideoUri(output) || (output && output.video && typeof output.video.url === "string" ? output.video.url : "");
+      if (!uri) throw new Error("fal.ai finished without a video URL: " + JSON.stringify(output).slice(0, 400));
+      const response = await requestWithTimeout(uri, {}, 300000, exec?.signal);
+      if (!response.ok) throw new Error("Video download failed: HTTP " + response.status);
+      const mime = response.headers.get("content-type") || "video/mp4";
+      const bytes = Buffer.from(await response.arrayBuffer());
+      const file = await saveMedia(dir, "fal-video", bytes, mime, "mp4", 0);
+      return {
+        status: "done",
+        files: [file],
+        model: state.model,
+        operation: "",
+        note: "Generated video with fal.ai (" + state.model + "). File is in the session workspace.",
+      };
+    }
+    if (status === "FAILED" || status === "ERROR" || status === "CANCELLED") {
+      throw new Error("fal.ai request " + status + ": " + JSON.stringify(statusData).slice(0, 500));
+    }
+    if (Date.now() + 5000 > deadline) {
+      return {
+        status: "pending",
+        files: [],
+        model: state.model,
+        operation: JSON.stringify(state),
+        note: "fal.ai video generation is still running. Call fal_generate_video again with the same operation to continue polling; the prompt is not needed.",
+      };
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5000));
+  }
+}
+
 function imageParameters() {
   return {
     type: "object",
@@ -442,6 +578,33 @@ export function apply(ctx) {
     timeoutMs: 600000,
     async execute(args, exec) {
       return generateVideo(ctx, args, exec);
+    },
+  });
+  ctx.tools.register({
+    name: "fal_generate_video",
+    description:
+      "Generate a short video with fal.ai (default fal-ai/veo3.1/fast, Veo 3.1 Fast text-to-video). Uses the fal queue API, " +
+      "polls until done or the wait budget expires, downloads the MP4 into the session workspace and returns its path. " +
+      "A pending result carries an opaque operation string to resume polling. Requires a fal.ai key in DSH_HOME/fal-api-key " +
+      "or FAL_KEY. fal bills per second of video; audio generation costs more.",
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        prompt: { type: "string", description: "Video description. Required when starting; omit when resuming with operation." },
+        operation: { type: "string", description: "Opaque operation string from an earlier pending fal_generate_video result." },
+        model: { type: "string", description: "fal.ai endpoint id (default fal-ai/veo3.1/fast). Other text-to-video endpoints may accept different inputs." },
+        aspectRatio: { type: "string", enum: ["16:9", "9:16"], description: "Aspect ratio for the default Veo model." },
+        durationSeconds: { type: "integer", minimum: 1, maximum: 30, description: "For Veo 3.1 Fast use 4, 6 or 8 seconds (default 8)." },
+        resolution: { type: "string", enum: ["720p", "1080p", "4k"], description: "Resolution for the default Veo model (4k costs more)." },
+        generateAudio: { type: "boolean", description: "Generate audio with the default Veo model (costs more, default false)." },
+        waitSeconds: { type: "integer", minimum: 5, maximum: 480, description: "How long to poll before returning pending (default 150)." },
+      },
+    },
+    output: { schema: mediaOutputSchema, render: mediaRender },
+    timeoutMs: 600000,
+    async execute(args, exec) {
+      return falGenerateVideo(ctx, args, exec);
     },
   });
 }
