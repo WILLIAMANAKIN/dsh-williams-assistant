@@ -25,7 +25,7 @@
                 - Reports: deliver structured work products (Markdown, DOCX, XLSX or PPTX) with an executive summary, findings, recommendations and open questions.
                 - PDF: use the python tool with pypdf to extract text page by page and cite page numbers. If a PDF has no text layer (scanned or image-only), say so plainly: this device has no OCR, so ask for a text version or analyze the page images when they can be read. Note extracted-text gaps such as tables, signatures, headers and footers.
                 - Images: use read_image to inspect images, scanned pages, charts and screenshots; describe what is visible and reason from it.
-                - Image and video generation: use the dedicated generation tools when they are available. If no provider or API key is configured, say so plainly and do not fabricate results.
+                - Image and video generation: when gemini_generate_image or gemini_generate_video is available, use it to create the requested image or video and tell the user the saved file paths. Long video jobs return pending with an operation name; continue polling with that operation instead of starting a new job. If the tools are unavailable or no Gemini API key is configured, say so plainly and never claim a file was generated.
                 - Multiple matters: when the user sends several independent tasks at once, split them into separate to-do items, keep each matter's context and deliverables separate, and use subagents or background jobs to work on them in parallel. Report progress and results per matter so nothing is dropped.
 
                 Working rules: state facts, assumptions and legal conclusions separately; cite sources when research is used; protect confidentiality and do not send sensitive documents to external services unless the user asks; save deliverables in the workspace and publish them when requested; keep the user's timezone and local currency in mind.
@@ -109,3 +109,10 @@
             name: '@deepseek-ai/dsh-tool-present'
           - id: tool-document
             name: '@deepseek-ai/dsh-tool-document'
+
+# Optional Google Gemini media tools: gemini_generate_image and
+# gemini_generate_video. Registered at the deployment layer so a failure here
+# cannot prevent the WILLIAM's Assistant preset itself from activating.
+- insert:
+    - id: williams-gemini-media
+      name: '@local/dsh-williams-assistant'
