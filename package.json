@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-williams-assistant",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "private": true,
   "type": "module",
   "description": "WILLIAM's Assistant - West African legal and document assistant preset for DeepSeek Harness",
